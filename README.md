@@ -1,113 +1,52 @@
 # RideMate
 
-A group-ride companion app for motorcycle and car groups. RideMate shows every
-member's live position on one shared map, along with every planned stop on the
-route, so nobody gets lost and nobody gets left behind.
+Plan a group ride, share a six-character join code and follow the group on a map. The host sets the route and stops, starts the ride and ends the session. Other riders join with the code.
 
-One rider is the **host**: they plan the ride (start, destination, stops), get a
-6-character join code, and are the only person who can start and end the ride.
-Everyone else enters the code, reviews the ride details, and joins.
+## Run locally
 
-Free and open source. Built in public as a portfolio piece.
+Use Python 3.11 or newer. In an activated virtual environment, run the following commands.
 
-## Tech stack
-
-- **Frontend:** Python 3.11+ with [Flet](https://flet.dev)
-- **Backend:** Supabase (Postgres + Auth + Realtime + Storage)
-- **Maps:** OpenStreetMap raster tiles via `flet-map`
-- **Routing:** [OpenRouteService](https://openrouteservice.org) (free key), OSRM public demo as fallback
-- **Place search:** [Photon](https://photon.komoot.io) (free, no key)
-- **Tests:** pytest
-
-**We deliberately do not use Google Maps**: its terms forbid caching map tiles,
-which makes offline navigation impossible, and it is no longer free.
-
-## Setup
-
-### 1. Prerequisites
-
-- Python 3.11 or newer
-- A free [Supabase](https://supabase.com) project
-- A free [OpenRouteService](https://openrouteservice.org/dev/#/signup) API key
-
-### 2. Clone and install
-
-```bash
-git clone https://github.com/<you>/ridemate.git
-cd ridemate
-pip install -e ".[dev]"
+```sh
+git clone https://github.com/sarthak-135/Ride-Mate-GPS.git
+cd Ride-Mate-GPS
+python -m pip install -e ".[dev]"
 ```
 
-### 3. Configure Supabase
+Copy [.env.example](.env.example) to `.env` if you do not already have one. For a local preview, set `OFFLINE_MODE=true` in `.env` to skip sign-in. Map tiles and routing can still require internet access.
 
-In your Supabase project, open the SQL editor and apply
-`supabase/migrations/0001_init.sql` (the file's header comment explains how).
-It creates every table with row-level security enabled.
-
-### 4. Configure environment
-
-```bash
-copy .env.example .env
-```
-
-Then fill in `SUPABASE_URL`, `SUPABASE_ANON_KEY` (from Supabase → Project
-Settings → API) and `ORS_API_KEY`. `.env` is gitignored — never commit it.
-
-### 5. Run (development, desktop)
-
-```bash
+```sh
 flet run app/main.py
 ```
 
-Desktop runs are for development convenience only — the target platform is
-Android.
+## Connect a group
 
-### 6. Build for Android
+1. Create a Supabase project. Apply the [SQL migrations](supabase/migrations) to a new project in order, from `0001_init.sql` through `0004_quick_comms.sql`. Check which migrations have run before updating an existing project.
+2. In the root `.env`, set `OFFLINE_MODE=false`, `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Keep service-role credentials out of the client.
+3. Optionally set `ORS_API_KEY` for OpenRouteService. Routing can fall back to OSRM. The default tile template uses Esri World Street Map.
+4. Restart the app and use two test accounts to create and join a ride. Share location only with participants who have agreed to the test.
 
-```bash
-flet build apk
-```
+## Development
 
-Android permissions (location, foreground service) are declared in
-`pyproject.toml` under `[tool.flet]` and applied automatically by
-`flet build apk`.
+| Path | Purpose |
+| --- | --- |
+| [app/main.py](app/main.py) | Flet entry point and navigation |
+| [app/views](app/views) and [app/components](app/components) | Screens and shared widgets |
+| [app/services](app/services) | Authentication, rides, live updates, location and maps |
+| [app/models](app/models) and [app/utils](app/utils) | Data models, codes, formatting and distance helpers |
+| [scripts](scripts) | Background location experiment and rider simulator |
+| [tests](tests) | Service and utility tests |
 
-### 7. Tests and lint
+Run `python -m pytest` and `ruff check .` from the root. See the [verification checklist](PROJECT_STATUS.md) for device and group tests.
 
-```bash
-pytest
-ruff check .
-```
+## Android
 
-## Project structure
+Use `flet build apk` with an Android build environment. Review the location permissions in [pyproject.toml](pyproject.toml) and check the permission prompts on a physical device before distributing a build.
 
-```
-app/
-  main.py        Flet entry, route-based navigation
-  config.py      env-driven settings (pydantic-settings)
-  theme.py       dark-theme design tokens
-  strings.py     every user-facing string (i18n-ready)
-  models/        dataclasses mirroring DB tables
-  views/         one file per screen
-  components/    reusable widgets
-  services/      auth, rides, location, realtime, alerts, maps (all async)
-  utils/         haversine, join codes, formatters, validators
-tests/           pytest — services and utils, Supabase and HTTP mocked
-scripts/         rider simulator and the background-location spike
-supabase/
-  migrations/    raw SQL migrations (tables + RLS)
-```
+## Attribution
 
-## Simulating riders
+- Default basemap powered by Esri. Keep the configured provider’s credits visible.
 
-`scripts/simulate_riders.py` spawns fake riders broadcasting positions to a
-real ride channel — configurable speeds, one deliberate lagging rider, one
-rider who drops offline and reconnects. With two physical devices, this is
-how the other eight riders are tested.
-
-## Attribution (legally required)
-
-- Map tiles © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
   contributors, available under the Open Database License.
 - Routing by [OpenRouteService](https://openrouteservice.org) (HeiGIT, University of
   Heidelberg). The Live Ride screen and About screen repeat this attribution

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.config import settings
 from supabase import AsyncClient, create_async_client
+
+from app.config import settings
 
 _client: AsyncClient | None = None
 
