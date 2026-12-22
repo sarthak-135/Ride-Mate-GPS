@@ -20,3 +20,7 @@ For more riders, run `python -m scripts.simulate_riders --help`. Use a dedicated
 ## Android checks
 
 Check permission denial, background tracking with the screen locked, reconnection after losing signal and location updates stopping when the ride ends. Record the device, Android version and observed results with each release.
+
+## RM-01 · Invite preview
+
+Migration 0005 supplies an authenticated code preview limited to ride name and status. Apply migrations in order before deploying the client. Route and member details remain restricted. Use Look up ride after editing the code.
