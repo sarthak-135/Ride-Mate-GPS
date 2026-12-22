@@ -24,3 +24,7 @@ Check permission denial, background tracking with the screen locked, reconnectio
 ## RM-01 · Invite preview
 
 Migration 0005 supplies an authenticated code preview limited to ride name and status. Apply migrations in order before deploying the client. Route and member details remain restricted. Use Look up ride after editing the code.
+
+## RM-03 · Membership enforcement
+
+Migration 0006 requires authenticated invite joins, serializes capacity checks and keeps host registration restricted to the ride owner. Apply 0005 and 0006 before releasing this client. Former members cannot rejoin through this flow. The join tests now mock the RPC, including the former unmocked full-ride case (RM-19).
