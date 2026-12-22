@@ -207,36 +207,22 @@ class RideService:
         return ride, stops, members
 
     async def join_ride(self, join_code: str, user_id: str) -> RideMember:
-        """Add user to ride. Rejects if 10 members already joined."""
-        supabase = await get_supabase()
-        ride, stops, members = await self.get_ride_by_code(join_code)
-
-        # Check if already joined
-        for existing in members:
-            if existing.user_id == user_id:
-                return existing
-
-        # Check 10-member limit
-        if len(members) >= 10:
-            raise RideFullError("This ride has reached the maximum of 10 riders.")
-
-        # Assign next distinct color
-        color_idx = len(members) % len(MARKER_COLOR_PALETTE)
-        assigned_color = MARKER_COLOR_PALETTE[color_idx]
-
-        member_data = {
-            "ride_id": ride.id,
-            "user_id": user_id,
-            "role": "member",
-            "marker_color": assigned_color,
-            "is_online": True,
-        }
-
-        res = await supabase.table("ride_members").insert(member_data).execute()
-        if not res.data:
-            raise RideError("Failed to join ride.")
-
-        return RideMember.from_dict(res.data[0])
+        """The database derives the rider from the authenticated session."""
+        code = join_code.strip().upper()
+        if not is_valid_join_code(code):
+            raise RideNotFoundError("Invalid or expired invite.")
+        client = await get_supabase()
+        response = await client.rpc("join_invite", {"p_code": code}).execute()
+        row = response.data or {}
+        if row.get("error") == "full":
+            raise RideFullError("This ride has reached its rider limit.")
+        if row.get("error") == "left":
+            raise RideError("You previously left this ride. Contact the host.")
+        if row.get("error") or not row.get("ride_id"):
+            raise RideNotFoundError("Invalid or expired invite.")
+        if row.get("user_id") != user_id:
+            raise RideError("Your session changed. Check your signed-in account.")
+        return RideMember.from_dict(row)
 
     async def start_ride(self, ride_id: str, host_id: str) -> None:
         """Host starts the ride, moving status from draft to active."""
