@@ -10,6 +10,7 @@ from app.models.ride import MARKER_COLOR_PALETTE, Ride, RideMember, RideStop
 from app.models.route import RouteResult, StopSuggestion, Waypoint
 from app.services.supabase_client import get_supabase
 from app.utils.codes import generate_unique_join_code
+from app.utils.formatters import is_valid_join_code
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +146,17 @@ class RideService:
         await supabase.table("ride_members").insert(host_member).execute()
 
         return created_ride
+
+    async def preview_invite(self, join_code: str) -> str:
+        """Preview a name without accessing the member-only ride details."""
+        code = join_code.strip().upper()
+        if not is_valid_join_code(code):
+            raise RideNotFoundError("Invalid or expired invite.")
+        client = await get_supabase()
+        response = await client.rpc("preview_invite", {"p_code": code}).execute()
+        if not response.data:
+            raise RideNotFoundError("Invalid or expired invite.")
+        return response.data[0]["name"]
 
     async def get_ride_by_code(
         self, join_code: str,
