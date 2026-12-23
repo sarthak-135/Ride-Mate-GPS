@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any
 
-from app.models.ride import MARKER_COLOR_PALETTE, Ride, RideMember, RideStop
+from app.models.ride import Ride, RideMember, RideStop
 from app.models.route import RouteResult, StopSuggestion, Waypoint
 from app.services.supabase_client import get_supabase
 from app.utils.codes import generate_unique_join_code
@@ -64,25 +64,6 @@ class RideService:
                 "You already have an active ride in progress. End it before creating a new one."
             )
 
-        # Generate unique 6-character code with retry against live DB rows.
-        # NOTE: the check must be async (Supabase) so we loop here instead of
-        # delegating to the sync generate_unique_join_code helper.
-        join_code = ""
-        for _ in range(10):
-            candidate = generate_unique_join_code(is_taken=lambda _c: False)
-            res = (
-                await supabase.table("rides")
-                .select("id")
-                .eq("join_code", candidate)
-                .limit(1)
-                .execute()
-            )
-            if not (res.data and len(res.data) > 0):
-                join_code = candidate
-                break
-        if not join_code:
-            raise RideError("Could not generate a unique join code, try again.")
-
         # Encode polyline to string (JSON list of [lat, lng])
         polyline_str = json.dumps(route.polyline)
         instructions_json = [
@@ -93,7 +74,6 @@ class RideService:
         ride_data: dict[str, Any] = {
             "host_id": host_id,
             "name": name.strip() or "Group Ride",
-            "join_code": join_code,
             "status": "draft",
             "start_name": start.name,
             "start_lat": start.lat,
@@ -110,42 +90,29 @@ class RideService:
             "is_offline_ready": is_offline_ready,
         }
 
-        res = await supabase.table("rides").insert(ride_data).execute()
-        if not res.data:
-            raise RideError("Failed to create ride record.")
-
-        created_ride = Ride.from_dict(res.data[0])
-
-        # Insert stops if any
-        if stops:
-            stop_rows: list[dict] = []
-            for idx, st in enumerate(stops, start=1):
-                stop_rows.append(
-                    {
-                        "ride_id": created_ride.id,
-                        "seq": idx,
-                        "name": st.name,
-                        "lat": st.lat,
-                        "lng": st.lng,
-                        "stop_type": st.stop_type,
-                        "planned_halt_min": st.planned_halt_min,
-                        "source": getattr(st, "source", "manual"),
-                    }
-                )
-            if stop_rows:
-                await supabase.table("ride_stops").insert(stop_rows).execute()
-
-        # Add host as member #1 with host color
-        host_member = {
-            "ride_id": created_ride.id,
-            "user_id": host_id,
-            "role": "host",
-            "marker_color": MARKER_COLOR_PALETTE[0],
-            "is_online": True,
-        }
-        await supabase.table("ride_members").insert(host_member).execute()
-
-        return created_ride
+        stop_rows = [
+            {
+                "name": st.name, "lat": st.lat, "lng": st.lng,
+                "stop_type": st.stop_type, "planned_halt_min": st.planned_halt_min,
+                "source": getattr(st, "source", "manual"),
+            }
+            for st in stops or []
+        ]
+        for _ in range(10):
+            code = generate_unique_join_code(is_taken=lambda _c: False)
+            result = await supabase.rpc(
+                "create_ride_with_stops",
+                {"p_ride": {**ride_data, "join_code": code}, "p_stops": stop_rows},
+            ).execute()
+            row = result.data or {}
+            if row.get("error") == "code_taken":
+                continue
+            if row.get("error") == "already_open":
+                raise ActiveRideExistsError("End your existing ride before creating another.")
+            if not row.get("id"):
+                raise RideError("Failed to create ride.")
+            return Ride.from_dict(row)
+        raise RideError("Could not generate a unique join code, try again.")
 
     async def preview_invite(self, join_code: str) -> str:
         """Preview a name without accessing the member-only ride details."""

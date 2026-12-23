@@ -110,3 +110,28 @@ class TestRideService:
         service = RideService()
         with pytest.raises(RideEndedError):
             await service.get_ride_by_code("OLDCOD")
+
+    @pytest.mark.asyncio
+    async def test_atomic_creation_retries_collision_and_preserves_stops(self):
+        from app.models.ride import RideStop
+
+        client = MagicMock()
+        client.table.return_value.select.return_value.eq.return_value.in_.return_value.execute = (
+            AsyncMock(return_value=MagicMock(data=[]))
+        )
+        client.rpc.return_value.execute = AsyncMock(side_effect=[
+            MagicMock(data={"error": "code_taken"}),
+            MagicMock(data={"id": "trip", "host_id": "host"}),
+        ])
+        set_supabase_client(client)
+        ride = await RideService().create_ride(
+            "host", "Trip", Waypoint(0, 0, "A"), Waypoint(1, 1, "B"),
+            RouteResult(distance_m=10, duration_s=2),
+            [RideStop("", "", 1, "Rest", 0.5, 0.5)],
+        )
+        assert ride.id == "trip"
+        assert client.rpc.call_count == 2
+        method, args = client.rpc.call_args.args
+        assert method == "create_ride_with_stops"
+        assert args["p_stops"][0]["name"] == "Rest"
+        client.table.return_value.insert.assert_not_called()
