@@ -28,3 +28,7 @@ Migration 0005 supplies an authenticated code preview limited to ride name and s
 ## RM-03 · Membership enforcement
 
 Migration 0006 requires authenticated invite joins, serializes capacity checks and keeps host registration restricted to the ride owner. Apply 0005 and 0006 before releasing this client. Former members cannot rejoin through this flow. The join tests now mock the RPC, including the former unmocked full-ride case (RM-19).
+
+## RM-02 · Atomic ride creation
+
+Apply migration 0007 before releasing this client. The creation RPC saves the ride, host membership and ordered stops in one transaction under caller policies.
