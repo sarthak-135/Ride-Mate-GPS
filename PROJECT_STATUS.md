@@ -32,3 +32,7 @@ Migration 0006 requires authenticated invite joins, serializes capacity checks a
 ## RM-02 · Atomic ride creation
 
 Apply migration 0007 before releasing this client. The creation RPC saves the ride, host membership and ordered stops in one transaction under caller policies.
+
+## RM-13 · Location sharing window
+
+Apply migration 0008 after 0007. Only current members of active rides can submit new pings. A queued ping sent after closure or departure is rejected. This does not erase earlier locations. Run tests/active_location_pings.sql on a disposable migrated database to check the sharing window.
