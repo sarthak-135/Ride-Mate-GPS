@@ -36,3 +36,7 @@ Apply migration 0007 before releasing this client. The creation RPC saves the ri
 ## RM-13 · Location sharing window
 
 Apply migration 0008 after 0007. Only current members of active rides can submit new pings. A queued ping sent after closure or departure is rejected. This does not erase earlier locations. Run tests/active_location_pings.sql on a disposable migrated database to check the sharing window.
+
+## RM-05 · Stop sharing after closure
+
+Live Ride checks active membership before routing, sending and queueing positions. It skips new fixes when the backend cannot confirm membership, even if the local ride still looks active. A request already in transit cannot be recalled. Migration 0008 independently protects database writes. Realtime channel cleanup and summary navigation remain separate checks.
