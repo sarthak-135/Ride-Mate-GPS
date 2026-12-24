@@ -52,11 +52,63 @@ async def test_sharing_boundaries(monkeypatch, checks, sends, queues):
     monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(return_value=(ride, [], [])))
     gate = AsyncMock(side_effect=checks)
     monkeypatch.setattr(RideService, "can_share_location", gate)
+    geo = MagicMock()
+    geo.get_permission_status = AsyncMock(return_value=live_ride.ALLOWED[0])
+    monkeypatch.setattr(live_ride, "Geolocator", lambda: geo)
+
+    async def one_fix(sensor, visible, allowed, deliver, show):
+        await deliver(live_ride.Ping(1, 2, live_ride.datetime.now(live_ride.UTC), accuracy=7))
+        return "Done"
+
+    monkeypatch.setattr(live_ride, "sample", one_fix)
     view = live_ride.live_ride_view(page)
     await page.run_task.call_args.args[0]()
     rt.join.assert_awaited_once_with("r")
     actions = view.controls[-2]
-    await actions.controls[0].on_click(None)
+    import asyncio
+
+    await asyncio.create_task(actions.controls[0].on_click(None))
     assert gate.await_count == len(checks)
     assert rt.broadcast.await_count == sends
     assert db.queue_ping.call_count == queues
+
+
+async def test_sensor_to_transport_and_unmount(monkeypatch):
+    import asyncio
+
+    from flet_geolocator import GeolocatorPosition
+
+    page = MagicMock(route="/live?id=r&code=ABCDEF", app_visible=True)
+    geo, rt = MagicMock(), MagicMock()
+    geo.get_permission_status = AsyncMock(return_value=live_ride.ALLOWED[0])
+    geo.is_location_service_enabled = AsyncMock(return_value=True)
+    timestamp = live_ride.datetime.now(live_ride.UTC)
+    geo.get_current_position = AsyncMock(return_value=GeolocatorPosition(
+        latitude=1, longitude=2, speed=2, accuracy=11, timestamp=timestamp,
+    ))
+    monkeypatch.setattr(live_ride, "Geolocator", lambda: geo)
+    monkeypatch.setattr(live_ride, "RealtimeService", lambda: rt)
+    monkeypatch.setattr(live_ride, "LocalDb", MagicMock())
+    monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value="member"))
+    ride = Ride("r", "host", "Test", "ABCDEF", status="active")
+    monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(return_value=(ride, [], [])))
+    monkeypatch.setattr(RideService, "can_share_location", AsyncMock(return_value=True))
+    rt.join = AsyncMock()
+    sent = asyncio.Event()
+
+    async def send(event, payload):
+        sent.set()
+        return True
+
+    rt.broadcast = AsyncMock(side_effect=send)
+    view = live_ride.live_ride_view(page)
+    await page.run_task.call_args.args[0]()
+    geo.get_current_position.assert_not_called()
+    task = asyncio.create_task(view.controls[-2].controls[0].on_click(None))
+    await asyncio.wait_for(sent.wait(), 2)
+    view.will_unmount()
+    await asyncio.wait_for(task, 1)
+    event, payload = rt.broadcast.await_args.args
+    assert event == "position" and payload["ts"] == timestamp.isoformat()
+    assert payload["accuracy"] == 11 and payload["user_id"] == "member"
+    geo.get_current_position.assert_awaited_once()

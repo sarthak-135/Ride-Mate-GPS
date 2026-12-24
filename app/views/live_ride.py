@@ -9,9 +9,11 @@ detection, offline queueing, and SOS/stopping alerts.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 import flet as ft
+from flet_geolocator import Geolocator
 
 try:
     import flet_map as fmap
@@ -33,6 +35,7 @@ from app.services.alert_service import (
 )
 from app.services.local_db import LocalDb
 from app.services.location_service import LocationService, Ping
+from app.services.native_gps import ALLOWED, sample
 from app.services.realtime_service import RealtimeService, build_position_payload
 from app.services.ride_service import RideService
 from app.utils.formatters import format_distance, format_duration, format_speed_ms
@@ -61,10 +64,23 @@ def live_ride_view(page: ft.Page) -> ft.View:
     ride_id = _query(page, "id")
     initial_route = page.route
     sharing_closed = False
+    detached = False
+    geo = Geolocator()
+    gps_task: asyncio.Task | None = None
+
+    def visible() -> bool:
+        return (not detached and not sharing_closed and page.app_visible
+                and page.route == initial_route)
+
+    async def permitted() -> bool:
+        return (visible() and await can_share()
+                and await geo.get_permission_status() in ALLOWED and visible())
 
     def stop_sharing() -> None:
         nonlocal sharing_closed
         sharing_closed = True
+        if gps_task is not None and not gps_task.done():
+            gps_task.get_loop().call_soon_threadsafe(gps_task.cancel)
 
     async def can_share() -> bool:
         ride = state["ride"]
@@ -430,11 +446,10 @@ def live_ride_view(page: ft.Page) -> ft.View:
         except Exception:
             return ""
 
-    async def on_my_fix(lat: float, lng: float, speed: float) -> None:
-        if not await can_share():
+    async def on_my_fix(ping: Ping) -> None:
+        if not await permitted():
             return
-        ping = Ping(lat=lat, lng=lng, ts=datetime.now(UTC),
-                    speed=speed, accuracy=10.0)
+        lat, lng, speed = ping.lat, ping.lng, ping.speed
         if not loc.offer(ping):
             return
         state["my_lat"], state["my_lng"] = lat, lng
@@ -453,20 +468,22 @@ def live_ride_view(page: ft.Page) -> ft.View:
             evt = tracker.update(lat, lng, datetime.now(UTC))
             if evt == "arrived" and not state["muted"]:
                 push_alert(S.ALERT_STOP_REACHED.format(stop_name=key), "success")
-                if not await can_share():
+                if not await permitted():
                     return
                 await rt.broadcast("stop_reached", {"stop": key})
         # Broadcast or queue offline.
-        if not await can_share():
+        if not await permitted():
             return
         payload = build_position_payload(state["uid"] or "me", lat, lng,
-                                         speed=speed, ts=ping.ts.isoformat())
+                                         speed=speed, accuracy=ping.accuracy,
+                                         ts=ping.ts.isoformat())
         ok = await rt.broadcast("position", payload)
         state["offline"] = not ok
+        gps_status.value = "GPS sent to ride." if ok else "GPS on. Delivery unavailable."
         offline_tag.visible = not ok
-        if not ok and await can_share():
+        if not ok and await permitted():
             db.queue_ping(ride_id, state["uid"], lat, lng, speed,
-                          recorded_at=ping.ts.isoformat())
+                          accuracy=ping.accuracy, recorded_at=ping.ts.isoformat())
         if rerouted:
             rebuild_map()
         page.update()
@@ -490,12 +507,40 @@ def live_ride_view(page: ft.Page) -> ft.View:
         await rt.broadcast("ride_ended", {"ride_id": ride_id})
         go(page, f"/summary?code={code}&id={ride_id}")
 
-    async def simulate_fix(_e: ft.ControlEvent) -> None:
-        # Desktop dev helper: nudge position north by ~100m.
-        lat = state.get("my_lat", 12.9716) + 0.0009
-        lng = state.get("my_lng", 77.5946)
-        await on_my_fix(lat, lng, 12.0)
+    def show_gps(message: str) -> None:
+        gps_status.value = message
+        page.update()
 
+    async def toggle_gps(_e: ft.ControlEvent) -> None:
+        nonlocal gps_task
+        if gps_task is not None:
+            gps_task.cancel()
+            return
+        gps_task = asyncio.current_task()
+        gps_button.content.value = "Stop GPS"
+        result = "Location sharing stopped."
+        try:
+            show_gps("Checking ride access and location permission…")
+            result = await sample(geo, visible, can_share, on_my_fix, show_gps)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            result = "GPS unavailable. Check location settings and connection, then retry."
+        finally:
+            gps_task = None
+            gps_button.content.value = "Share GPS"
+            if not detached and page.route == initial_route:
+                show_gps(result)
+
+    class LiveView(ft.View):
+        def will_unmount(self):
+            nonlocal detached
+            detached = True
+            stop_sharing()
+            super().will_unmount()
+
+    gps_button = primary_button("Share GPS", toggle_gps)
+    gps_status = ft.Text("GPS off. Sharing sends your position to riders and route services.")
     page.run_task(bootstrap)
 
     async def toggle_map_mode(_e: ft.ControlEvent) -> None:
@@ -511,7 +556,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         spacing=8,
         scroll=ft.ScrollMode.AUTO,
         controls=[
-            primary_button("Simulate move (dev)", simulate_fix),
+            gps_button,
             primary_button("Satellite", toggle_map_mode),
             *[quick_btn(label, atype) for label, atype in QUICK_COMMS],
             primary_button(S.LIVE_RIDE_SOS,
@@ -521,7 +566,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         ],
     )
 
-    return ft.View(
+    return LiveView(
         route=_ROUTE,
         bgcolor=theme.BG,
         padding=theme.SPACING_S,
@@ -542,6 +587,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
             ft.Text("Stops", weight=ft.FontWeight.BOLD),
             stops_col,
             alerts_col,
+            gps_status,
             actions,
             ft.Text(S.ABOUT_ATTRIBUTION, size=10, color=theme.TEXT_SECONDARY),
         ],
