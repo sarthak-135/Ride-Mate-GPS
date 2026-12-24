@@ -59,6 +59,27 @@ def _query(page: ft.Page, key: str, default: str = "") -> str:
 def live_ride_view(page: ft.Page) -> ft.View:
     code = _query(page, "code")
     ride_id = _query(page, "id")
+    initial_route = page.route
+    sharing_closed = False
+
+    def stop_sharing() -> None:
+        nonlocal sharing_closed
+        sharing_closed = True
+
+    async def can_share() -> bool:
+        ride = state["ride"]
+        if (sharing_closed or page.route != initial_route or not state["uid"]
+                or not ride_id or not ride or ride.id != ride_id or ride.status != "active"):
+            return False
+        try:
+            active = await svc.can_share_location(ride_id, state["uid"])
+        except Exception:
+            # A disconnected client cannot know whether the host ended the ride.
+            return False
+        if not active:
+            stop_sharing()
+        return not sharing_closed and page.route == initial_route
+
     svc = RideService()
     rt = RealtimeService()
     loc = LocationService()
@@ -284,7 +305,12 @@ def live_ride_view(page: ft.Page) -> ft.View:
                 pass  # center is set inside build_map() from state
             rebuild_map()
             status_line.value = f"{ride_obj.name} • {code}"
-            await rt.join(ride_id or ride.id)
+            if ride.id != ride_id or ride.status != "active":
+                stop_sharing()
+                raise ValueError("This ride is not active.")
+            await rt.join(ride_id)
+            # Untrusted messages only trigger a fresh database check.
+            rt.on("ride_ended", lambda *_: page.run_task(can_share))
             rt.on("position", lambda _e, p: page.run_task(on_remote_position, p))
             rt.on("alert", lambda _e, p: push_alert(str(p.get("message", "Alert")), "danger"))
             page.update()
@@ -405,6 +431,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
             return ""
 
     async def on_my_fix(lat: float, lng: float, speed: float) -> None:
+        if not await can_share():
+            return
         ping = Ping(lat=lat, lng=lng, ts=datetime.now(UTC),
                     speed=speed, accuracy=10.0)
         if not loc.offer(ping):
@@ -425,14 +453,18 @@ def live_ride_view(page: ft.Page) -> ft.View:
             evt = tracker.update(lat, lng, datetime.now(UTC))
             if evt == "arrived" and not state["muted"]:
                 push_alert(S.ALERT_STOP_REACHED.format(stop_name=key), "success")
+                if not await can_share():
+                    return
                 await rt.broadcast("stop_reached", {"stop": key})
         # Broadcast or queue offline.
+        if not await can_share():
+            return
         payload = build_position_payload(state["uid"] or "me", lat, lng,
                                          speed=speed, ts=ping.ts.isoformat())
         ok = await rt.broadcast("position", payload)
         state["offline"] = not ok
         offline_tag.visible = not ok
-        if not ok and ride_id and state["uid"]:
+        if not ok and await can_share():
             db.queue_ping(ride_id, state["uid"], lat, lng, speed,
                           recorded_at=ping.ts.isoformat())
         if rerouted:
@@ -444,6 +476,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         await rt.broadcast("alert", {"type": alert_type, "message": message})
 
     async def leave(_e: ft.ControlEvent) -> None:
+        stop_sharing()
         await rt.leave()
         go(page, "/home")
 
@@ -452,6 +485,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
 
         uid = await AuthService().get_current_user_id()
         if uid and ride_id:
+            stop_sharing()
             await svc.end_ride(ride_id, uid)
         await rt.broadcast("ride_ended", {"ride_id": ride_id})
         go(page, f"/summary?code={code}&id={ride_id}")
@@ -494,7 +528,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         appbar=ft.AppBar(
             title=ft.Text(S.LIVE_RIDE_TITLE, weight=ft.FontWeight.BOLD),
             bgcolor=theme.SURFACE,
-            leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=lambda _: go(page, "/home")),
+            leading=ft.IconButton(ft.Icons.ARROW_BACK, on_click=leave),
         ),
         controls=[
             status_line,

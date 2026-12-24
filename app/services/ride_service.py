@@ -191,6 +191,22 @@ class RideService:
             raise RideError("Your session changed. Check your signed-in account.")
         return RideMember.from_dict(row)
 
+    async def can_share_location(self, ride_id: str, user_id: str) -> bool:
+        """Verify current membership and ride state in a single database read."""
+        supabase = await get_supabase()
+        result = (
+            await supabase.table("ride_members")
+            .select("left_at, rides!inner(status)")
+            .eq("ride_id", ride_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not result.data:
+            return False
+        row = result.data[0]
+        return row["left_at"] is None and (row.get("rides") or {}).get("status") == "active"
+
     async def start_ride(self, ride_id: str, host_id: str) -> None:
         """Host starts the ride, moving status from draft to active."""
         supabase = await get_supabase()
