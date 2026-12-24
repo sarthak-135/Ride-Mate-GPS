@@ -40,3 +40,9 @@ Apply migration 0008 after 0007. Only current members of active rides can submit
 ## RM-05 · Stop sharing after closure
 
 Live Ride checks active membership before routing, sending and queueing positions. It skips new fixes when the backend cannot confirm membership, even if the local ride still looks active. A request already in transit cannot be recalled. Migration 0008 independently protects database writes. Realtime channel cleanup and summary navigation remain separate checks.
+
+## RM-04 · Foreground location
+
+Use Share GPS in an active ride to opt in. Stop GPS ends sampling. Leaving the view cancels its task. Foreground location is checked before sending, and missing or stale measurements are rejected. The client uses the device timestamp and accuracy. A hidden view does not send new fixes. Restart sharing if the loop stopped. Background tracking is unsupported by this flow.
+
+Sandbox coverage uses synthetic Flet measurements and mocked permissions. Verify real permission prompts, timestamp format, screen lock, battery use, GPS accuracy and network behavior on Android before release.
