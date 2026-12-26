@@ -43,6 +43,7 @@ async def test_current_member_only(row, expected):
 async def test_sharing_boundaries(monkeypatch, checks, sends, queues):
     page = MagicMock(route="/live?id=r&code=ABCDEF")
     rt, db = MagicMock(), MagicMock()
+    rt.leave = AsyncMock()
     rt.join = AsyncMock()
     rt.broadcast = AsyncMock(return_value=False)
     monkeypatch.setattr(live_ride, "RealtimeService", lambda: rt)
@@ -93,6 +94,7 @@ async def test_sensor_to_transport_and_unmount(monkeypatch):
     ride = Ride("r", "host", "Test", "ABCDEF", status="active")
     monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(return_value=(ride, [], [])))
     monkeypatch.setattr(RideService, "can_share_location", AsyncMock(return_value=True))
+    rt.leave = AsyncMock()
     rt.join = AsyncMock()
     sent = asyncio.Event()
 
@@ -107,6 +109,8 @@ async def test_sensor_to_transport_and_unmount(monkeypatch):
     task = asyncio.create_task(view.controls[-2].controls[0].on_click(None))
     await asyncio.wait_for(sent.wait(), 2)
     view.will_unmount()
+    await page.run_task.call_args.args[0]()
+    rt.leave.assert_awaited_once()
     await asyncio.wait_for(task, 1)
     event, payload = rt.broadcast.await_args.args
     assert event == "position" and payload["ts"] == timestamp.isoformat()

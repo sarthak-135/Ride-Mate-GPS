@@ -56,6 +56,7 @@ class RealtimeService:
         self._handlers: dict[str, list[Handler]] = {}
         self._joined_channel: str | None = None
         self._channel: Any | None = None
+        self._client: Any | None = None
 
     def on(self, event: str, handler: Handler) -> None:
         self._handlers.setdefault(event, []).append(handler)
@@ -69,22 +70,28 @@ class RealtimeService:
 
     async def join(self, ride_id: str) -> str:
         """Join (subscribe to) the ride channel. Returns channel name."""
-        self._joined_channel = channel_name(ride_id)
+        name = channel_name(ride_id)
+        self._joined_channel = name
         try:
             from app.services.supabase_client import get_supabase
 
             supabase = await get_supabase()
-            self._channel = supabase.channel(self._joined_channel)
+            self._client = supabase
+            self._channel = supabase.channel(name)
             self._channel.on_broadcast(event="*", callback=lambda p: self._on_raw(p))
             await self._channel.subscribe()
         except Exception as e:
             logger.warning("Realtime join failed (offline?): %s", e)
-            self._channel = None
-        return self._joined_channel
+            await self.leave()
+        return name
 
     def _on_raw(self, payload: Any) -> None:
         try:
             data = payload.get("payload", payload) if isinstance(payload, dict) else {}
+            if isinstance(payload, dict) and payload.get("event") == EVENT_RIDE_ENDED:
+                # This is a hint to recheck membership, never authority to end a ride.
+                self.dispatch(EVENT_RIDE_ENDED, {})
+                return
             event = str(data.get("event", ""))
             if event:
                 self.dispatch(event, dict(data))
@@ -103,11 +110,15 @@ class RealtimeService:
             return False
 
     async def leave(self) -> None:
+        channel, client = self._channel, self._client
+        self._channel = self._client = self._joined_channel = None
+        self._handlers.clear()
+        if channel is None:
+            return
         try:
-            if self._channel is not None:
-                await self._channel.unsubscribe()
+            if client is not None and hasattr(client, "remove_channel"):
+                await client.remove_channel(channel)
+            else:
+                await channel.unsubscribe()
         except Exception as e:
             logger.warning("Realtime leave error: %s", e)
-        finally:
-            self._joined_channel = None
-            self._channel = None

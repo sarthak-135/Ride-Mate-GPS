@@ -46,3 +46,7 @@ Live Ride checks active membership before routing, sending and queueing position
 Use Share GPS in an active ride to opt in. Stop GPS ends sampling. Leaving the view cancels its task. Foreground location is checked before sending, and missing or stale measurements are rejected. The client uses the device timestamp and accuracy. A hidden view does not send new fixes. Restart sharing if the loop stopped. Background tracking is unsupported by this flow.
 
 Sandbox coverage uses synthetic Flet measurements and mocked permissions. Verify real permission prompts, timestamp format, screen lock, battery use, GPS accuracy and network behavior on Android before release.
+
+## RM-06 · Live Ride cleanup
+
+Leaving, ending, losing active membership or unmounting closes the live view's local queue and detaches realtime callbacks. The view cancels outstanding startup and GPS tasks. Regression checks use an isolated channel, including unmount during subscription. Confirm server-side disconnects on a test deployment before release.
