@@ -63,3 +63,53 @@ async def test_unmount_during_subscription(scene):
     assert task.cancelled()
     scene.client.remove_channel.assert_awaited_once_with(scene.channel)
     scene.db.close.assert_called_once()
+
+
+async def test_member_rechecks_end_and_navigates_once(scene, monkeypatch):
+    monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value="member"))
+    status = AsyncMock(side_effect=["active", TimeoutError(), "ended"])
+    monkeypatch.setattr(RideService, "ride_status", status)
+    await scene.start()
+    callback = scene.channel.on_broadcast.call_args.kwargs["callback"]
+    callback({"event": "ride_ended", "payload": {"ride_id": "r"}})
+    check = scene.page.run_task.call_args.args[0]
+    await check()
+    await check()
+    live_ride.go.assert_not_called()
+    scene.db.close.assert_not_called()
+    await asyncio.gather(check(), check())
+    live_ride.go.assert_called_once_with(scene.page, "/summary?code=ABCDEF&id=r")
+    scene.db.close.assert_called_once()
+    scene.client.remove_channel.assert_awaited_once()
+    status.assert_awaited_with("r")
+
+
+async def test_missed_end_event(scene, monkeypatch):
+    monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value="member"))
+    monkeypatch.setattr(RideService, "ride_status", AsyncMock(return_value="ended"))
+    await scene.start()
+    watch = scene.page.run_task.call_args.args[0]
+    await asyncio.wait_for(watch(), 1)
+    live_ride.go.assert_called_once_with(scene.page, "/summary?code=ABCDEF&id=r")
+
+
+async def test_summary_renders_ended_ride_and_rejects_active(scene):
+    from app.services.ride_service import RideNotFoundError
+    from app.views.misc import summary_view
+
+    query = MagicMock()
+    scene.client.table.return_value = query
+    query.select.return_value = query.eq.return_value = query.limit.return_value = query
+    query.order.return_value = query
+    ended = SimpleNamespace(data=[dict(id="r", status="ended", name="Completed trip")])
+    empty = SimpleNamespace(data=[])
+    query.execute = AsyncMock(side_effect=[
+        ended, empty, empty, SimpleNamespace(data=[dict(id="r", status="active")]),
+    ])
+    scene.page.route = "/summary?code=ABCDEF&id=r"
+    summary = summary_view(scene.page)
+    await scene.page.run_task.call_args.args[0]()
+    assert summary.controls[1].controls[0].value == "Completed trip"
+    query.eq.assert_any_call("id", "r")
+    with pytest.raises(RideNotFoundError):
+        await RideService().ended_summary("r")

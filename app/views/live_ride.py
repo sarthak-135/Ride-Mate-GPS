@@ -93,7 +93,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
             # A disconnected client cannot know whether the host ended the ride.
             return False
         if not active:
-            await dispose()
+            await check_end(inactive=True)
+            return False
         return not detached and not sharing_closed and page.route == initial_route
 
     svc = RideService()
@@ -103,6 +104,45 @@ def live_ride_view(page: ft.Page) -> ft.View:
     db: LocalDb | None = None
     disposed = False
     bootstrap_task: asyncio.Task | None = None
+    watcher: asyncio.Task | None = None
+    checking = asyncio.Lock()
+
+    async def check_end(inactive: bool = False) -> None:
+        # An event is only a hint. Re-read the exact ride even for nested broadcasts.
+        if (checking.locked() and not inactive) or disposed or detached:
+            return
+        if page.route != initial_route:
+            return
+        async with checking:
+            if disposed or detached:
+                return
+            try:
+                status = await asyncio.wait_for(svc.ride_status(ride_id), timeout=8)
+            except Exception:
+                return  # Retry on the next poll after an outage.
+            if disposed or detached or page.route != initial_route:
+                return
+            if status == "ended":
+                await dispose()
+                if not detached and page.route == initial_route:
+                    go(page, f"/summary?code={code}&id={ride_id}")
+            elif status == "cancelled":
+                await dispose()
+                if not detached and page.route == initial_route:
+                    go(page, "/home")
+            elif inactive:
+                await dispose()
+
+    async def watch_status() -> None:
+        nonlocal watcher
+        watcher = asyncio.current_task()
+        try:
+            while not detached and not disposed and page.route == initial_route:
+                await check_end()
+                if not disposed:
+                    await asyncio.sleep(15)
+        finally:
+            watcher = None
 
     async def dispose() -> None:
         nonlocal disposed
@@ -111,7 +151,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         disposed = True
         stop_sharing()
         current = asyncio.current_task()
-        pending = [task for task in (bootstrap_task, gps_task)
+        pending = [task for task in (bootstrap_task, gps_task, watcher)
                    if task and task is not current and not task.done()]
         for task in pending:
             task.cancel()
@@ -357,7 +397,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
             if detached or disposed:
                 return
             # Untrusted messages only trigger a fresh database check.
-            rt.on("ride_ended", lambda *_: page.run_task(can_share))
+            rt.on("ride_ended", lambda *_: page.run_task(check_end))
+            page.run_task(watch_status)
             rt.on("position", lambda _e, p: page.run_task(on_remote_position, p))
             rt.on("alert", lambda _e, p: push_alert(str(p.get("message", "Alert")), "danger"))
             page.update()
@@ -537,9 +578,15 @@ def live_ride_view(page: ft.Page) -> ft.View:
         from app.services.auth_service import AuthService
 
         uid = await AuthService().get_current_user_id()
-        if uid and ride_id:
+        if disposed or detached or not uid or not ride_id:
+            return
+        if state["ride"] and state["ride"].host_id == uid:
             stop_sharing()
             await svc.end_ride(ride_id, uid)
+        else:
+            return
+        if disposed or detached:
+            return
         try:
             await rt.broadcast("ride_ended", {"ride_id": ride_id})
         finally:

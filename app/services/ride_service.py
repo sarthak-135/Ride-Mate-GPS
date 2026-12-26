@@ -149,6 +149,24 @@ class RideService:
         if ride.status in ("ended", "cancelled"):
             raise RideEndedError("This ride has already concluded.")
 
+        return await self._load_details(ride)
+
+    async def ride_status(self, ride_id: str) -> str | None:
+        """Use the authenticated database view, never a peer's status claim."""
+        client = await get_supabase()
+        result = await client.table("rides").select("status").eq("id", ride_id).limit(1).execute()
+        return result.data[0]["status"] if result.data else None
+
+    async def ended_summary(self, ride_id: str) -> tuple[Ride, list[RideStop], list[RideMember]]:
+        """Read an ended ride by immutable ID under existing row policies."""
+        client = await get_supabase()
+        result = await client.table("rides").select("*").eq("id", ride_id).limit(1).execute()
+        if not result.data or result.data[0].get("status") != "ended":
+            raise RideNotFoundError("Ended ride unavailable. Check access and try again.")
+        return await self._load_details(Ride.from_dict(result.data[0]))
+
+    async def _load_details(self, ride: Ride) -> tuple[Ride, list[RideStop], list[RideMember]]:
+        supabase = await get_supabase()
         # Fetch stops ordered by seq
         stops_res = (
             await supabase.table("ride_stops")
