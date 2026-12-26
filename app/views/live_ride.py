@@ -79,12 +79,12 @@ def live_ride_view(page: ft.Page) -> ft.View:
     def stop_sharing() -> None:
         nonlocal sharing_closed
         sharing_closed = True
-        if gps_task is not None and not gps_task.done():
+        if gps_task is not None and not gps_task.done() and not disposed:
             gps_task.get_loop().call_soon_threadsafe(gps_task.cancel)
 
     async def can_share() -> bool:
         ride = state["ride"]
-        if (sharing_closed or page.route != initial_route or not state["uid"]
+        if (detached or sharing_closed or page.route != initial_route or not state["uid"]
                 or not ride_id or not ride or ride.id != ride_id or ride.status != "active"):
             return False
         try:
@@ -93,14 +93,36 @@ def live_ride_view(page: ft.Page) -> ft.View:
             # A disconnected client cannot know whether the host ended the ride.
             return False
         if not active:
-            stop_sharing()
-        return not sharing_closed and page.route == initial_route
+            await dispose()
+        return not detached and not sharing_closed and page.route == initial_route
 
     svc = RideService()
     rt = RealtimeService()
     loc = LocationService()
     detector = LeftBehindDetector()
-    db = LocalDb()
+    db: LocalDb | None = None
+    disposed = False
+    bootstrap_task: asyncio.Task | None = None
+
+    async def dispose() -> None:
+        nonlocal disposed
+        if disposed:
+            return
+        disposed = True
+        stop_sharing()
+        current = asyncio.current_task()
+        pending = [task for task in (bootstrap_task, gps_task)
+                   if task and task is not current and not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            await rt.leave()
+        finally:
+            if db is not None:
+                db.close()
+
     state: dict = {"ride": None, "stops": [], "members": [],
                    "uid": None, "trackers": {}, "muted": False, "offline": False,
                    "my_route": None, "map_mode": "street", "speeds": {},
@@ -296,11 +318,18 @@ def live_ride_view(page: ft.Page) -> ft.View:
         page.update()
 
     async def bootstrap() -> None:
+        nonlocal bootstrap_task, db
+        if detached or disposed:
+            return
+        bootstrap_task = asyncio.current_task()
         from app.services.auth_service import AuthService
 
         try:
+            db = LocalDb()
             state["uid"] = await AuthService().get_current_user_id()
             ride, stops, members = await svc.get_ride_by_code(code)
+            if detached or disposed:
+                return
             state["ride"] = ride
             state["stops"] = stops
             state["members"] = members
@@ -325,16 +354,24 @@ def live_ride_view(page: ft.Page) -> ft.View:
                 stop_sharing()
                 raise ValueError("This ride is not active.")
             await rt.join(ride_id)
+            if detached or disposed:
+                return
             # Untrusted messages only trigger a fresh database check.
             rt.on("ride_ended", lambda *_: page.run_task(can_share))
             rt.on("position", lambda _e, p: page.run_task(on_remote_position, p))
             rt.on("alert", lambda _e, p: push_alert(str(p.get("message", "Alert")), "danger"))
             page.update()
         except Exception as ex:
-            status_line.value = f"Error: {ex}"
-            page.update()
+            await dispose()
+            if not detached:
+                status_line.value = f"Error: {ex}"
+                page.update()
+        finally:
+            bootstrap_task = None
 
     async def on_remote_position(payload: dict) -> None:
+        if detached or disposed:
+            return
         # Update member last-known + left-behind check.
         try:
             uid = str(payload.get("user_id", ""))
@@ -481,7 +518,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         state["offline"] = not ok
         gps_status.value = "GPS sent to ride." if ok else "GPS on. Delivery unavailable."
         offline_tag.visible = not ok
-        if not ok and await permitted():
+        if not ok and db is not None and await permitted():
             db.queue_ping(ride_id, state["uid"], lat, lng, speed,
                           accuracy=ping.accuracy, recorded_at=ping.ts.isoformat())
         if rerouted:
@@ -493,8 +530,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         await rt.broadcast("alert", {"type": alert_type, "message": message})
 
     async def leave(_e: ft.ControlEvent) -> None:
-        stop_sharing()
-        await rt.leave()
+        await dispose()
         go(page, "/home")
 
     async def end(_e: ft.ControlEvent) -> None:
@@ -504,7 +540,10 @@ def live_ride_view(page: ft.Page) -> ft.View:
         if uid and ride_id:
             stop_sharing()
             await svc.end_ride(ride_id, uid)
-        await rt.broadcast("ride_ended", {"ride_id": ride_id})
+        try:
+            await rt.broadcast("ride_ended", {"ride_id": ride_id})
+        finally:
+            await dispose()
         go(page, f"/summary?code={code}&id={ride_id}")
 
     def show_gps(message: str) -> None:
@@ -536,7 +575,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
         def will_unmount(self):
             nonlocal detached
             detached = True
-            stop_sharing()
+            if not disposed:
+                page.run_task(dispose)
             super().will_unmount()
 
     gps_button = primary_button("Share GPS", toggle_gps)
