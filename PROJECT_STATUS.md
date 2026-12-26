@@ -50,3 +50,7 @@ Sandbox coverage uses synthetic Flet measurements and mocked permissions. Verify
 ## RM-06 · Live Ride cleanup
 
 Leaving, ending, losing active membership or unmounting closes the live view's local queue and detaches realtime callbacks. The view cancels outstanding startup and GPS tasks. Regression checks use an isolated channel, including unmount during subscription. Confirm server-side disconnects on a test deployment before release.
+
+## RM-09 and RM-10 · Verified ride summary
+
+Live Ride checks the authenticated ride status on an end notification and every 15 seconds while the screen stays open. A confirmed end closes sharing and opens the summary once. The summary uses the ride ID under existing access policies, so the active invitation lookup can continue rejecting ended rides. These changes ship together to avoid routing members to an error. Test on two real devices before release.

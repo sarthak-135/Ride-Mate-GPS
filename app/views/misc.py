@@ -37,7 +37,7 @@ def _back_bar(page: ft.Page, title: str) -> ft.AppBar:
 
 
 def summary_view(page: ft.Page) -> ft.View:
-    code = _query(page, "code")
+    ride_id = _query(page, "id")
     svc = RideService()
     title = ft.Text(S.SUMMARY_TITLE, size=theme.FONT_SIZE_TITLE, weight=ft.FontWeight.BOLD)
     body = ft.Column(spacing=theme.SPACING_S)
@@ -45,7 +45,7 @@ def summary_view(page: ft.Page) -> ft.View:
 
     async def load() -> None:
         try:
-            ride, stops, members = await svc.get_ride_by_code(code)
+            ride, stops, members = await svc.ended_summary(ride_id)
             body.controls.clear()
             body.controls.append(ft.Text(ride.name, size=theme.FONT_SIZE_HEADLINE,
                                          weight=ft.FontWeight.BOLD))

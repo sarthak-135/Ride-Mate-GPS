@@ -51,6 +51,7 @@ async def test_sharing_boundaries(monkeypatch, checks, sends, queues):
     monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value="member"))
     ride = Ride("r", "host", "Test", "ABCDEF", status="active")
     monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(return_value=(ride, [], [])))
+    monkeypatch.setattr(RideService, "ride_status", AsyncMock(return_value="active"))
     gate = AsyncMock(side_effect=checks)
     monkeypatch.setattr(RideService, "can_share_location", gate)
     geo = MagicMock()
