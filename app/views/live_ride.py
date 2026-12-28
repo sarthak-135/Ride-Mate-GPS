@@ -398,6 +398,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
                 return
             # Untrusted messages only trigger a fresh database check.
             rt.on("ride_ended", lambda *_: page.run_task(check_end))
+            if state["uid"] and state["uid"] == ride.host_id:
+                actions.controls.append(primary_button(S.LIVE_RIDE_END, end, danger=True))
             page.run_task(watch_status)
             rt.on("position", lambda _e, p: page.run_task(on_remote_position, p))
             rt.on("alert", lambda _e, p: push_alert(str(p.get("message", "Alert")), "danger"))
@@ -628,7 +630,6 @@ def live_ride_view(page: ft.Page) -> ft.View:
 
     gps_button = primary_button("Share GPS", toggle_gps)
     gps_status = ft.Text("GPS off. Sharing sends your position to riders and route services.")
-    page.run_task(bootstrap)
 
     async def toggle_map_mode(_e: ft.ControlEvent) -> None:
         state["map_mode"] = "satellite" if state.get("map_mode") == "street" else "street"
@@ -649,10 +650,11 @@ def live_ride_view(page: ft.Page) -> ft.View:
             primary_button(S.LIVE_RIDE_SOS,
                            lambda e: page.run_task(send_alert, "sos", "SOS!"), danger=True),
             primary_button(S.LIVE_RIDE_LEAVE, leave),
-            primary_button(S.LIVE_RIDE_END, end, danger=True),
+
         ],
     )
 
+    page.run_task(bootstrap)
     return LiveView(
         route=_ROUTE,
         bgcolor=theme.BG,

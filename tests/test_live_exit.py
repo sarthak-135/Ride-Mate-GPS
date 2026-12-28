@@ -113,3 +113,24 @@ async def test_summary_renders_ended_ride_and_rejects_active(scene):
     query.eq.assert_any_call("id", "r")
     with pytest.raises(RideNotFoundError):
         await RideService().ended_summary("r")
+
+
+@pytest.mark.parametrize("uid,expected", [("host", 1), ("member", 0), (None, 0)])
+async def test_end_control_only_after_host_lookup(scene, monkeypatch, uid, expected):
+    monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value=uid))
+    actions = scene.view.controls[-2]
+
+    def labels():
+        return [button.content.value for button in actions.controls]
+
+    assert live_ride.S.LIVE_RIDE_END not in labels()
+    await scene.start()
+    assert labels().count(live_ride.S.LIVE_RIDE_END) == expected
+    assert live_ride.S.LIVE_RIDE_LEAVE in labels()
+
+
+async def test_no_end_control_if_lookup_fails(scene, monkeypatch):
+    monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(side_effect=TimeoutError()))
+    await scene.start()
+    labels = [button.content.value for button in scene.view.controls[-2].controls]
+    assert live_ride.S.LIVE_RIDE_END not in labels
