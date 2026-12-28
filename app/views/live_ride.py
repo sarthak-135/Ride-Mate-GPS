@@ -576,24 +576,41 @@ def live_ride_view(page: ft.Page) -> ft.View:
         await dispose()
         go(page, "/home")
 
+    ending = False
+
     async def end(_e: ft.ControlEvent) -> None:
+        nonlocal ending
         from app.services.auth_service import AuthService
 
-        uid = await AuthService().get_current_user_id()
-        if disposed or detached or not uid or not ride_id:
+        if ending or disposed or detached or not ride_id or page.route != initial_route:
             return
-        if state["ride"] and state["ride"].host_id == uid:
-            stop_sharing()
-            await svc.end_ride(ride_id, uid)
-        else:
-            return
-        if disposed or detached:
-            return
+        ending = True
         try:
-            await rt.broadcast("ride_ended", {"ride_id": ride_id})
+            try:
+                uid = await AuthService().get_current_user_id()
+                ride = state["ride"]
+                if (not uid or not ride or uid != state["uid"] or uid != ride.host_id
+                        or ride.id != ride_id or disposed or detached
+                        or page.route != initial_route):
+                    return
+                confirmed = await svc.end_ride(ride_id, uid)
+            except Exception:
+                confirmed = False
+            if disposed or detached or page.route != initial_route:
+                return
+            if confirmed is not True:
+                push_alert("Could not confirm the ride ended. Check its status before retrying.",
+                           "danger")
+                return
+            stop_sharing()
+            try:
+                await rt.broadcast("ride_ended", {"ride_id": ride_id})
+            finally:
+                await dispose()
+            if not detached and page.route == initial_route:
+                go(page, f"/summary?code={code}&id={ride_id}")
         finally:
-            await dispose()
-        go(page, f"/summary?code={code}&id={ride_id}")
+            ending = False
 
     def show_gps(message: str) -> None:
         gps_status.value = message
