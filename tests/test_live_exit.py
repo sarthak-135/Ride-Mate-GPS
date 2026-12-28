@@ -27,7 +27,7 @@ def scene(monkeypatch):
     monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value="host"))
     ride = Ride("r", "host", "Test", "ABCDEF", status="active")
     monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(return_value=(ride, [], [])))
-    monkeypatch.setattr(RideService, "end_ride", AsyncMock())
+    monkeypatch.setattr(RideService, "end_ride", AsyncMock(return_value=True))
     monkeypatch.setattr(RideService, "can_share_location", AsyncMock(return_value=False))
     view = live_ride.live_ride_view(page)
     yield SimpleNamespace(page=page, db=db, client=client, channel=channel, view=view,
@@ -134,3 +134,29 @@ async def test_no_end_control_if_lookup_fails(scene, monkeypatch):
     await scene.start()
     labels = [button.content.value for button in scene.view.controls[-2].controls]
     assert live_ride.S.LIVE_RIDE_END not in labels
+
+
+@pytest.mark.parametrize("result", [None, False, TimeoutError()])
+async def test_unconfirmed_end_never_broadcasts_or_leaves(scene, result):
+    await scene.start()
+    RideService.end_ride.side_effect = [result]
+    await scene.view.controls[-2].controls[-1].on_click(None)
+    scene.channel.send_broadcast.assert_not_awaited()
+    scene.client.remove_channel.assert_not_awaited()
+    live_ride.go.assert_not_called()
+
+
+async def test_account_change_prevents_host_action(scene):
+    await scene.start()
+    AuthService.get_current_user_id.return_value = "member"
+    await scene.view.controls[-2].controls[-1].on_click(None)
+    RideService.end_ride.assert_not_awaited()
+    scene.channel.send_broadcast.assert_not_awaited()
+
+
+async def test_repeated_end_click_only_broadcasts_once(scene):
+    await scene.start()
+    end = scene.view.controls[-2].controls[-1].on_click
+    await asyncio.gather(end(None), end(None))
+    RideService.end_ride.assert_awaited_once_with("r", "host")
+    scene.channel.send_broadcast.assert_awaited_once_with("ride_ended", {"ride_id": "r"})

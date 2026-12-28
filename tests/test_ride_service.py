@@ -135,3 +135,29 @@ class TestRideService:
         assert method == "create_ride_with_stops"
         assert args["p_stops"][0]["name"] == "Rest"
         client.table.return_value.insert.assert_not_called()
+
+
+@pytest.mark.parametrize("data", [
+    [], None, [{}], [{"id": "r", "host_id": "host", "status": "active"}],
+    [{"id": "other", "host_id": "host", "status": "ended"}],
+    [{"id": "r", "host_id": "member", "status": "ended"}],
+    [{"id": "r", "host_id": "host", "status": "ended"}] * 2,
+])
+async def test_end_requires_one_matching_transition(data):
+    from app.services.ride_service import RideError
+
+    client = MagicMock()
+    query = client.table.return_value
+    query.update.return_value = query.eq.return_value = query.in_.return_value = query
+    query.execute = AsyncMock(return_value=MagicMock(data=data))
+    set_supabase_client(client)
+    try:
+        with pytest.raises(RideError):
+            await RideService().end_ride("r", "host")
+        query.eq.assert_any_call("id", "r")
+        query.eq.assert_any_call("host_id", "host")
+        query.in_.assert_called_once_with("status", ["draft", "active"])
+        query.execute.return_value.data = [{"id": "r", "host_id": "host", "status": "ended"}]
+        assert await RideService().end_ride("r", "host") is True
+    finally:
+        reset_supabase_client()

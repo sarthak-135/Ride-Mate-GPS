@@ -236,16 +236,26 @@ class RideService:
             .execute()
         )
 
-    async def end_ride(self, ride_id: str, host_id: str) -> None:
-        """Host ends the ride."""
+    async def end_ride(self, ride_id: str, host_id: str) -> bool:
+        """Confirm one authorized transition. RLS can silently filter an update."""
+        if not ride_id or not host_id:
+            raise RideError("Missing ride or host identity.")
         supabase = await get_supabase()
-        await (
+        result = await (
             supabase.table("rides")
             .update({"status": "ended"})
             .eq("id", ride_id)
             .eq("host_id", host_id)
+            .in_("status", ["draft", "active"])
             .execute()
         )
+        rows = result.data
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise RideError("Ride end was not confirmed. Refresh the ride before retrying.")
+        row = rows[0]
+        if (row.get("id"), row.get("host_id"), row.get("status")) != (ride_id, host_id, "ended"):
+            raise RideError("Unexpected ride update. Refresh to check its status.")
+        return True
 
     async def delete_ride(self, ride_id: str, host_id: str) -> None:
         """Host permanently deletes a ride (stops/members/pings cascade)."""

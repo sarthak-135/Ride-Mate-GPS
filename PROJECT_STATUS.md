@@ -58,3 +58,7 @@ Live Ride checks the authenticated ride status on an end notification and every 
 ## RM-11 · Host-only controls
 
 Live Ride adds End Ride only after the current account matches the host of the loaded active ride. Leave remains available to members. The control stays absent during loading, on lookup failure and without an account. Database authorization remains necessary.
+
+## RM-12 · Confirm ride closure before broadcasting
+
+The update must return one matching ride, host and ended status. A filtered update, account change or network error cannot trigger an end message or success navigation. After an uncertain response, check ride status before retrying. The status watcher can still recognize a committed change.
