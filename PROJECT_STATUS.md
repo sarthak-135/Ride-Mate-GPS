@@ -54,3 +54,7 @@ Leaving, ending, losing active membership or unmounting closes the live view's l
 ## RM-09 and RM-10 · Verified ride summary
 
 Live Ride checks the authenticated ride status on an end notification and every 15 seconds while the screen stays open. A confirmed end closes sharing and opens the summary once. The summary uses the ride ID under existing access policies, so the active invitation lookup can continue rejecting ended rides. These changes ship together to avoid routing members to an error. Test on two real devices before release.
+
+## RM-11 · Host-only controls
+
+Live Ride adds End Ride only after the current account matches the host of the loaded active ride. Leave remains available to members. The control stays absent during loading, on lookup failure and without an account. Database authorization remains necessary.
