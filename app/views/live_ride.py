@@ -303,7 +303,9 @@ def live_ride_view(page: ft.Page) -> ft.View:
             layers.append(fmap.MarkerLayer(markers=markers))
         ride: Ride | None = state.get("ride")
         center = fmap.MapLatitudeLongitude(12.9716, 77.5946)
-        if ride is not None and ride.start_lat:
+        if state.get("my_lat") is not None:
+            center = fmap.MapLatitudeLongitude(state["my_lat"], state["my_lng"])
+        elif ride is not None and ride.start_lat:
             center = fmap.MapLatitudeLongitude(ride.start_lat, ride.start_lng)
         return fmap.Map(
             expand=True,
@@ -418,6 +420,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
         # Update member last-known + left-behind check.
         try:
             uid = str(payload.get("user_id", ""))
+            if uid == state["uid"]:
+                return  # Only local sensor readings control our own marker.
             for m in state["members"]:
                 if m.user_id == uid:
                     m.last_lat = float(payload.get("lat", 0))
@@ -535,6 +539,14 @@ def live_ride_view(page: ft.Page) -> ft.View:
         state["my_lat"], state["my_lng"] = lat, lng
         if state.get("uid"):
             state.setdefault("speeds", {})[state["uid"]] = speed
+        for rider in state["members"]:
+            if rider.user_id == state["uid"]:
+                rider.last_lat, rider.last_lng = lat, lng
+                rider.last_seen_at = ping.ts
+                rider.is_online = True
+                break
+        render_members(state["members"])
+        refresh_map_overlays()
         rerouted = await maybe_reroute(lat, lng)
         stats = loc.stats()
         if state["ride"]:
