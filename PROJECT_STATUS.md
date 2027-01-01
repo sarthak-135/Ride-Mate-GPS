@@ -66,3 +66,7 @@ The update must return one matching ride, host and ended status. A filtered upda
 ## RM-18 · Clean lint baseline
 
 Corrected the Supabase client import order. Run Ruff over the entire project, including the client.
+
+## RM-15 and RM-16 · Lobby updates
+
+One foreground poll refreshes the roster and checks for an active ride every five seconds. Departed members are excluded. Navigation requires a matching ride, and leaving the lobby stops polling. Manual refresh remains available.
