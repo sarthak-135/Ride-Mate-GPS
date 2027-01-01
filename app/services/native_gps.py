@@ -30,7 +30,7 @@ def device_ping(position) -> Ping:
     return Ping(lat, lng, ts, speed=max(0, speed), accuracy=accuracy)
 
 
-async def sample(geo, visible, allowed, deliver, show):
+async def sample(geo, visible, allowed, deliver, show, replay=None):
     """One running loop per user opt-in. Recheck access after each native read."""
     if not visible() or not await allowed():
         return "Sharing off. Check active membership and connection."
@@ -41,13 +41,25 @@ async def sample(geo, visible, allowed, deliver, show):
         return "Location denied. Check app permissions in Settings before retrying."
     while visible():
         if not await allowed():
-            return "Sharing stopped. Check ride status and connection."
+            if not visible():
+                break
+            if await geo.get_permission_status() not in ALLOWED:
+                return "Location permission revoked. Sharing stopped."
+            show("GPS paused. Waiting for active membership and connection.")
+            await asyncio.sleep(5)
+            continue
         if not await geo.is_location_service_enabled():
             return "Location is disabled. Enable it in Settings to retry."
         if await geo.get_permission_status() not in ALLOWED:
             return "Location permission revoked. Sharing stopped."
         if not visible():
             break
+        if replay is not None:
+            await replay()
+            if await geo.get_permission_status() not in ALLOWED:
+                return "Location permission revoked. Sharing stopped."
+            if not visible():
+                break
         show("GPS on. Waiting for a usable fix.")
         position = await asyncio.wait_for(geo.get_current_position(), timeout=30)
         if await geo.get_permission_status() not in ALLOWED:

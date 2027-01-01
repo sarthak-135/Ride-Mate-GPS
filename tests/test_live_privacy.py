@@ -58,7 +58,7 @@ async def test_sharing_boundaries(monkeypatch, checks, sends, queues):
     geo.get_permission_status = AsyncMock(return_value=live_ride.ALLOWED[0])
     monkeypatch.setattr(live_ride, "Geolocator", lambda: geo)
 
-    async def one_fix(sensor, visible, allowed, deliver, show):
+    async def one_fix(sensor, visible, allowed, deliver, show, replay):
         await deliver(live_ride.Ping(1, 2, live_ride.datetime.now(live_ride.UTC), accuracy=7))
         return "Done"
 

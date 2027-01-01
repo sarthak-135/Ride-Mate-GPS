@@ -38,6 +38,7 @@ from app.services.alert_service import (
 from app.services.local_db import LocalDb
 from app.services.location_service import LocationService, Ping
 from app.services.native_gps import ALLOWED, sample
+from app.services.ping_sync import flush_pending
 from app.services.quick_messages import MESSAGES, post_alert, read_alert
 from app.services.realtime_service import RealtimeService, build_position_payload
 from app.services.ride_service import RideService
@@ -602,7 +603,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         ok = await rt.broadcast("position", payload)
         state["offline"] = not ok
         gps_status.value = "GPS sent to ride." if ok else "GPS on. Delivery unavailable."
-        offline_tag.visible = not ok
+        offline_tag.visible = not ok or state.get("backlog", False)
         if not ok and db is not None and await permitted():
             db.queue_ping(ride_id, state["uid"], lat, lng, speed,
                           accuracy=ping.accuracy, recorded_at=ping.ts.isoformat())
@@ -686,6 +687,21 @@ def live_ride_view(page: ft.Page) -> ft.View:
         gps_status.value = message
         page.update()
 
+    async def replay_queue() -> None:
+        if db is None or not state["uid"] or not visible():
+            return
+        try:
+            # Bound catch-up work so a long queue cannot starve new measurements.
+            synced = await asyncio.wait_for(
+                flush_pending(db, ride_id, state["uid"], permitted, visible), timeout=5,
+            )
+        except TimeoutError:
+            synced = False
+        if visible():
+            state["backlog"] = not synced
+            offline_tag.visible = not synced
+            page.update()
+
     async def toggle_gps(_e: ft.ControlEvent) -> None:
         nonlocal gps_task
         if gps_task is not None:
@@ -696,7 +712,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         result = "Location sharing stopped."
         try:
             show_gps("Checking ride access and location permission…")
-            result = await sample(geo, visible, can_share, on_my_fix, show_gps)
+            result = await sample(geo, visible, can_share, on_my_fix, show_gps, replay_queue)
         except asyncio.CancelledError:
             pass
         except Exception:
@@ -716,7 +732,8 @@ def live_ride_view(page: ft.Page) -> ft.View:
             super().will_unmount()
 
     gps_button = primary_button("Share GPS", toggle_gps)
-    gps_status = ft.Text("GPS off. Sharing sends your position to riders and route services.")
+    gps_status = ft.Text("GPS off. Sharing sends locations to riders and route services. "
+                         "Unsent fixes are stored locally and synced when sharing resumes.")
 
     async def toggle_map_mode(_e: ft.ControlEvent) -> None:
         state["map_mode"] = "satellite" if state.get("map_mode") == "street" else "street"
