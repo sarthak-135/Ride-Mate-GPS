@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from math import isfinite
+from uuid import UUID
 
 import flet as ft
 from flet_geolocator import Geolocator
@@ -37,6 +38,7 @@ from app.services.alert_service import (
 from app.services.local_db import LocalDb
 from app.services.location_service import LocationService, Ping
 from app.services.native_gps import ALLOWED, sample
+from app.services.quick_messages import MESSAGES, post_alert, read_alert
 from app.services.realtime_service import RealtimeService, build_position_payload
 from app.services.ride_service import RideService
 from app.utils.formatters import format_distance, format_duration, format_speed_ms
@@ -437,7 +439,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
                 actions.controls.append(primary_button(S.LIVE_RIDE_END, end, danger=True))
             page.run_task(watch_status)
             rt.on("position", lambda _e, p: page.run_task(on_remote_position, p))
-            rt.on("alert", lambda _e, p: push_alert(str(p.get("message", "Alert")), "danger"))
+            rt.on("alert", lambda _e, p: page.run_task(receive_alert, p))
             page.update()
         except Exception as ex:
             await dispose()
@@ -608,9 +610,37 @@ def live_ride_view(page: ft.Page) -> ft.View:
             rebuild_map()
         page.update()
 
+    seen_alerts: set[str] = set()
+
+    async def receive_alert(payload: dict) -> None:
+        if disposed or detached or payload.get("ride_id") != ride_id or not state["uid"]:
+            return
+        try:
+            key = str(UUID(str(payload["alert_id"])))
+            if key in seen_alerts:
+                return
+            kind = await read_alert(ride_id, state["uid"], key)
+        except Exception:
+            return  # Unverified messages must not trigger rider alerts.
+        if kind and key not in seen_alerts and not disposed and not detached:
+            seen_alerts.add(key)
+            push_alert(MESSAGES[kind], "danger" if kind == "sos" else "info")
+
     async def send_alert(alert_type: str, message: str) -> None:
-        push_alert(message, "danger" if alert_type == "sos" else "info")
-        await rt.broadcast("alert", {"type": alert_type, "message": message})
+        if disposed or detached:
+            return
+        try:
+            key = await post_alert(ride_id, state["uid"], alert_type)
+            if disposed or detached:
+                return
+            sent = await rt.broadcast("alert", {"ride_id": ride_id, "alert_id": key})
+        except Exception:
+            sent = False
+        if not detached and not disposed:
+            if sent:
+                push_alert(message + " • Delivery unconfirmed", "info")
+            else:
+                push_alert("Alert unavailable. Contact riders directly when safe.", "danger")
 
     async def leave(_e: ft.ControlEvent) -> None:
         await dispose()

@@ -160,3 +160,45 @@ async def test_repeated_end_click_only_broadcasts_once(scene):
     await asyncio.gather(end(None), end(None))
     RideService.end_ride.assert_awaited_once_with("r", "host")
     scene.channel.send_broadcast.assert_awaited_once_with("ride_ended", {"ride_id": "r"})
+
+
+async def test_quick_message_envelope_and_deduplication(scene, monkeypatch):
+    key = "11111111-1111-4111-8111-111111111111"
+    monkeypatch.setattr(live_ride, "post_alert", AsyncMock(return_value=key))
+    monkeypatch.setattr(live_ride, "read_alert", AsyncMock(return_value="wait_up"))
+    await scene.start()
+    controls = scene.view.controls[-2].controls
+    await next(c for c in controls if c.content.value == "Wait for me").on_click(None)
+    payload = {"ride_id": "r", "alert_id": key}
+    scene.channel.send_broadcast.assert_awaited_once_with("alert", payload)
+    callback = scene.channel.on_broadcast.call_args.kwargs["callback"]
+    scene.page.run_task.reset_mock()
+    for invalid in [None, [], {"event": "alert", "payload": 1},
+                    {"event": "position", "payload": {"event": "alert"}}]:
+        callback(invalid)
+    scene.page.run_task.assert_not_called()
+    callback({"event": "alert", "payload": dict(payload, message="fake SOS")})
+    receive, data = scene.page.run_task.call_args.args
+    await receive(dict(data, ride_id="other"))
+    await receive(data)
+    await receive(data)
+    live_ride.read_alert.assert_awaited_once_with("r", "host", key)
+    assert scene.view.controls[-4].controls[0].content.value == "Wait for me!"
+
+
+async def test_alert_requires_fresh_authenticated_record(scene, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.quick_messages import read_alert
+
+    query = scene.client.table.return_value
+    query.select.return_value = query.eq.return_value = query.limit.return_value = query
+    now = datetime.now(UTC)
+    row = dict(user_id="member", type="fuel", ride_id="r", created_at=now.isoformat())
+    query.execute = AsyncMock(return_value=SimpleNamespace(data=[row]))
+    assert await read_alert("r", "host", "id") is None
+    monkeypatch.setattr(RideService, "can_share_location", AsyncMock(return_value=True))
+    assert await read_alert("r", "host", "id") == "fuel"
+    assert await read_alert("other", "host", "id") is None
+    row["created_at"] = (now - timedelta(minutes=3)).isoformat()
+    assert await read_alert("r", "host", "id") is None

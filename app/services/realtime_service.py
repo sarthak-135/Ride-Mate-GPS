@@ -86,17 +86,18 @@ class RealtimeService:
         return name
 
     def _on_raw(self, payload: Any) -> None:
-        try:
-            data = payload.get("payload", payload) if isinstance(payload, dict) else {}
-            if isinstance(payload, dict) and payload.get("event") == EVENT_RIDE_ENDED:
-                # This is a hint to recheck membership, never authority to end a ride.
-                self.dispatch(EVENT_RIDE_ENDED, {})
-                return
-            event = str(data.get("event", ""))
-            if event:
-                self.dispatch(event, dict(data))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Realtime payload parse error: %s", e)
+        if not isinstance(payload, dict):
+            return
+        data = payload.get("payload", payload)
+        if not isinstance(data, dict):
+            return
+        event = payload.get("event", data.get("event"))
+        if not isinstance(event, str) or data.get("event", event) != event:
+            return
+        if event == EVENT_RIDE_ENDED:
+            self.dispatch(event, {})  # Only a hint to query the database.
+        elif event in (EVENT_ALERT, EVENT_POSITION):
+            self.dispatch(event, dict(data))
 
     async def broadcast(self, event: str, payload: dict) -> bool:
         """Best-effort broadcast; False when offline so callers queue instead."""
