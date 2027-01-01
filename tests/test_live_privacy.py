@@ -78,7 +78,10 @@ async def test_sharing_boundaries(monkeypatch, checks, sends, queues):
 async def test_sensor_to_transport_and_unmount(monkeypatch):
     import asyncio
 
+    import flet_map as fmap
     from flet_geolocator import GeolocatorPosition
+
+    from app.models.ride import RideMember
 
     page = MagicMock(route="/live?id=r&code=ABCDEF", app_visible=True)
     geo, rt = MagicMock(), MagicMock()
@@ -93,7 +96,9 @@ async def test_sensor_to_transport_and_unmount(monkeypatch):
     monkeypatch.setattr(live_ride, "LocalDb", MagicMock())
     monkeypatch.setattr(AuthService, "get_current_user_id", AsyncMock(return_value="member"))
     ride = Ride("r", "host", "Test", "ABCDEF", status="active")
-    monkeypatch.setattr(RideService, "get_ride_by_code", AsyncMock(return_value=(ride, [], [])))
+    members = [RideMember("m", "r", "member")]
+    lookup = AsyncMock(return_value=(ride, [], members))
+    monkeypatch.setattr(RideService, "get_ride_by_code", lookup)
     monkeypatch.setattr(RideService, "can_share_location", AsyncMock(return_value=True))
     rt.leave = AsyncMock()
     rt.join = AsyncMock()
@@ -109,6 +114,12 @@ async def test_sensor_to_transport_and_unmount(monkeypatch):
     geo.get_current_position.assert_not_called()
     task = asyncio.create_task(view.controls[-2].controls[0].on_click(None))
     await asyncio.wait_for(sent.wait(), 2)
+    layers = view.controls[4].content.layers
+    markers = [m for layer in layers if isinstance(layer, fmap.MarkerLayer) for m in layer.markers]
+    assert len(markers) == 1
+    point = markers[0].coordinates
+    assert (point.latitude, point.longitude) == (1, 2)
+    assert members[0].last_seen_at == timestamp
     view.will_unmount()
     await page.run_task.call_args.args[0]()
     rt.leave.assert_awaited_once()

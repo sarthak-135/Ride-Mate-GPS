@@ -70,3 +70,7 @@ Corrected the Supabase client import order. Run Ruff over the entire project, in
 ## RM-15 and RM-16 · Lobby updates
 
 One foreground poll refreshes the roster and checks for an active ride every five seconds. Departed members are excluded. Navigation requires a matching ride, and leaving the lobby stops polling. Manual refresh remains available.
+
+## RM-17 · Local map marker
+
+An accepted device reading updates the rider's own marker before network delivery. Echoes from the ride channel cannot replace the device reading. A synthetic Flet test checks marker count, coordinates and measurement time without a network echo.
