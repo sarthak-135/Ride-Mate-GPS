@@ -93,6 +93,7 @@ class RideMember:
             ride_id=data.get("ride_id", ""),
             user_id=data.get("user_id", ""),
             role=data.get("role", "member"),
+            left_at=datetime.fromisoformat(data["left_at"]) if data.get("left_at") else None,
             marker_color=data.get("marker_color", "#2196F3"),
             distance_covered_m=float(data.get("distance_covered_m", 0.0)),
             moving_time_s=float(data.get("moving_time_s", 0.0)),

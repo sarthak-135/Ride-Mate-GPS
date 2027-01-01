@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import flet as ft
 
 from app import strings, theme
@@ -11,6 +13,7 @@ from app.services.ride_service import RideService
 
 S = strings.Strings
 _ROUTE = "/lobby"
+REFRESH_SECONDS = 5
 
 
 def _query(page: ft.Page, key: str, default: str = "") -> str:
@@ -41,11 +44,25 @@ def lobby_view(page: ft.Page, ride_service: RideService | None = None) -> ft.Vie
     members_col = ft.Column(spacing=theme.SPACING_S)
     status = ft.Text("", size=theme.FONT_SIZE_LABEL, color=theme.TEXT_SECONDARY)
 
+    initial_route = page.route
+    closed = False
+    busy = False
+
+    def current() -> bool:
+        return not closed and page.route == initial_route
+
     async def refresh() -> None:
-        if not code:
+        nonlocal closed, busy
+        if busy or not current() or not code:
             return
+        busy = True
         try:
-            ride, _stops, members = await svc.get_ride_by_code(code)
+            ride, _stops, members = await asyncio.wait_for(svc.get_ride_by_code(code), 10)
+            if not current():
+                return
+            if not ride.id or (ride_id and ride_id != ride.id):
+                raise ValueError("This code no longer matches the ride. Return home.")
+            members = [m for m in members if m.left_at is None]
             members_col.controls.clear()
             for m in members:
                 members_col.controls.append(
@@ -56,12 +73,23 @@ def lobby_view(page: ft.Page, ride_service: RideService | None = None) -> ft.Vie
                                                    color=theme.TEXT_SECONDARY))
             status.value = f"{len(members)} rider(s) • status: {ride.status}"
             if ride.status == "active":
-                go(page, f"/live?code={code}&id={ride_id or ride.id}")
+                closed = True
+                go(page, f"/live?code={code}&id={ride.id}")
                 return
             page.update()
         except Exception as ex:
-            status.value = str(ex)
-            page.update()
+            if current():
+                status.value = str(ex) or "Lobby unavailable. Retrying…"
+                page.update()
+        finally:
+            busy = False
+
+    async def watch() -> None:
+        while current() and code:
+            if page.app_visible:
+                await refresh()
+            if current():
+                await asyncio.sleep(REFRESH_SECONDS)
 
     async def copy_code(_e: ft.ControlEvent) -> None:
         # NOTE: ft.Clipboard is not recognized by the flet-desktop client
@@ -74,16 +102,23 @@ def lobby_view(page: ft.Page, ride_service: RideService | None = None) -> ft.Vie
         from app.services.auth_service import AuthService
 
         uid = await AuthService().get_current_user_id()
-        if not uid or not ride_id:
+        if not current() or not uid or not ride_id:
             return
         try:
             await svc.start_ride(ride_id, uid)
-            go(page, f"/live?code={code}&id={ride_id}")
+            await refresh()
         except Exception as ex:
             status.value = str(ex)
             page.update()
 
-    page.run_task(refresh)
+    monitor = page.run_task(watch)
+
+    class LobbyView(ft.View):
+        def will_unmount(self):
+            nonlocal closed
+            closed = True
+            monitor.cancel()
+            super().will_unmount()
 
     actions: list[ft.Control] = [
         primary_button(S.RIDE_COPY_CODE, copy_code),
@@ -93,7 +128,7 @@ def lobby_view(page: ft.Page, ride_service: RideService | None = None) -> ft.Vie
     else:
         actions.append(banner(S.RIDE_WAITING_FOR_HOST))
 
-    return ft.View(
+    return LobbyView(
         route=_ROUTE,
         bgcolor=theme.BG,
         padding=theme.SPACING_M,

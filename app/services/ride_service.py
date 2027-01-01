@@ -231,6 +231,7 @@ class RideService:
         await (
             supabase.table("rides")
             .update({"status": "active"})
+            .eq("status", "draft")
             .eq("id", ride_id)
             .eq("host_id", host_id)
             .execute()
