@@ -78,3 +78,7 @@ An accepted device reading updates the rider's own marker before network deliver
 ## RM-08 · Position freshness
 
 A rider appears live only with a valid measurement less than 90 seconds old. The status loop refreshes indicators every 15 seconds even without incoming messages. Last known positions remain visible. Stale riders are excluded from ETA and separation alerts. This measures GPS freshness, not network connectivity.
+
+## RM-14 · Quick messages
+
+Live Ride now broadcasts a ride alert ID and verifies the stored sender, ride, message type and freshness before rendering a preset alert. Both clients need this update. Alerts use the existing ride_alerts table and require a working backend. A broadcast is not a receipt. Never rely on SOS for emergency assistance.
