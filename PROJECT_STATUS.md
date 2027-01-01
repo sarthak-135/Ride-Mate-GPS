@@ -62,3 +62,7 @@ Live Ride adds End Ride only after the current account matches the host of the l
 ## RM-12 · Confirm ride closure before broadcasting
 
 The update must return one matching ride, host and ended status. A filtered update, account change or network error cannot trigger an end message or success navigation. After an uncertain response, check ride status before retrying. The status watcher can still recognize a committed change.
+
+## RM-18 · Clean lint baseline
+
+Corrected the Supabase client import order. Run Ruff over the entire project, including the client.
