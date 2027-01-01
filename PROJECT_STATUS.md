@@ -74,3 +74,7 @@ One foreground poll refreshes the roster and checks for an active ride every fiv
 ## RM-17 · Local map marker
 
 An accepted device reading updates the rider's own marker before network delivery. Echoes from the ride channel cannot replace the device reading. A synthetic Flet test checks marker count, coordinates and measurement time without a network echo.
+
+## RM-08 · Position freshness
+
+A rider appears live only with a valid measurement less than 90 seconds old. The status loop refreshes indicators every 15 seconds even without incoming messages. Last known positions remain visible. Stale riders are excluded from ETA and separation alerts. This measures GPS freshness, not network connectivity.

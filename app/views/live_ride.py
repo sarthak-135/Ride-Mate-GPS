@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from math import isfinite
 
 import flet as ft
 from flet_geolocator import Geolocator
@@ -42,6 +43,34 @@ from app.utils.formatters import format_distance, format_duration, format_speed_
 
 S = strings.Strings
 _ROUTE = "/live"
+STALE_SECONDS = 90  # Three missed stationary samples.
+
+
+def recent(member: RideMember, now: datetime) -> bool:
+    ts = member.last_seen_at
+    return (member.left_at is None and ts is not None and ts.utcoffset() is not None
+            and -5 <= (now - ts).total_seconds() < STALE_SECONDS)
+
+
+def apply_position(member: RideMember, payload: dict, now: datetime) -> bool:
+    """Reject incomplete fixes, duplicates and older replays before mutating the marker."""
+    if member.left_at is not None or payload.get("user_id") != member.user_id:
+        return False
+    try:
+        ts = datetime.fromisoformat(payload["ts"])
+        lat, lng = float(payload["lat"]), float(payload["lng"])
+        if ts.utcoffset() is None or (ts - now).total_seconds() > 5:
+            return False
+        if member.last_seen_at is not None and ts <= member.last_seen_at:
+            return False
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            return False
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return False
+    member.last_lat, member.last_lng = lat, lng
+    member.last_seen_at = ts
+    member.is_online = recent(member, now)
+    return True
 
 
 def _query(page: ft.Page, key: str, default: str = "") -> str:
@@ -139,7 +168,9 @@ def live_ride_view(page: ft.Page) -> ft.View:
         try:
             while not detached and not disposed and page.route == initial_route:
                 await check_end()
-                if not disposed:
+                if not disposed and not detached and page.route == initial_route:
+                    render_members(state["members"])
+                    page.update()
                     await asyncio.sleep(15)
         finally:
             watcher = None
@@ -324,6 +355,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
         members_row.controls.clear()
         now = datetime.now(UTC)
         for m in members:
+            m.is_online = recent(m, now)
             detail = format_speed_ms(0)
             if m.last_lat is not None and state.get("my_lat") is not None:
                 from app.utils.geo import haversine
@@ -332,7 +364,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
                 detail = format_distance(d)
             if not m.is_online:
                 detail += f" • {last_seen_label(m.last_seen_at, now)}"
-            eta = member_eta_text(m)
+            eta = member_eta_text(m) if m.is_online else ""
             if eta:
                 detail += f" • {eta}"
             members_row.controls.append(
@@ -374,6 +406,7 @@ def live_ride_view(page: ft.Page) -> ft.View:
                 return
             state["ride"] = ride
             state["stops"] = stops
+            members = [m for m in members if m.left_at is None]
             state["members"] = members
             state["trackers"] = {s.id or s.name: StopTracker(s.lat, s.lng) for s in stops}
             render_members(members)
@@ -417,28 +450,22 @@ def live_ride_view(page: ft.Page) -> ft.View:
     async def on_remote_position(payload: dict) -> None:
         if detached or disposed:
             return
-        # Update member last-known + left-behind check.
-        try:
-            uid = str(payload.get("user_id", ""))
-            if uid == state["uid"]:
-                return  # Only local sensor readings control our own marker.
-            for m in state["members"]:
-                if m.user_id == uid:
-                    m.last_lat = float(payload.get("lat", 0))
-                    m.last_lng = float(payload.get("lng", 0))
-                    m.is_online = True
-                    m.last_seen_at = datetime.now(UTC)
-                    speed_raw = payload.get("speed", 0.0)
-                    state.setdefault("speeds", {})[uid] = (
-                        float(speed_raw) if isinstance(speed_raw, (int, float)) else 0.0
-                    )
-                    break
-            render_members(state["members"])
-            refresh_map_overlays()
+        uid = payload.get("user_id")
+        if not isinstance(uid, str) or uid == state["uid"]:
+            return
+        member = next((m for m in state["members"] if m.user_id == uid), None)
+        if not member or not apply_position(member, payload, datetime.now(UTC)):
+            return
+        speed = payload.get("speed")
+        state["speeds"][uid] = (
+            float(speed) if isinstance(speed, (float, int)) and 0 <= speed <= 100
+            and isfinite(speed) else 0.0
+        )
+        render_members(state["members"])
+        refresh_map_overlays()
+        if member.is_online:
             check_left_behind()
-            page.update()
-        except Exception:
-            pass
+        page.update()
 
     def check_left_behind() -> None:
         ride: Ride | None = state["ride"]
@@ -456,9 +483,10 @@ def live_ride_view(page: ft.Page) -> ft.View:
         if len(poly) < 2:
             return
         riders = [RiderProgress(user_id=m.user_id, display_name=m.display_name,
-                                lat=m.last_lat or ride.start_lat,
-                                lng=m.last_lng or ride.start_lng)
-                  for m in state["members"]]
+                                lat=m.last_lat,
+                                lng=m.last_lng)
+                  for m in state["members"]
+                  if m.is_online and m.last_lat is not None and m.last_lng is not None]
         for a in detector.check(riders, poly, datetime.now(UTC),
                                 total_route_m=ride.total_distance_m):
             push_alert(left_behind_message(a.lagging_name, a.gap_m), "danger")
