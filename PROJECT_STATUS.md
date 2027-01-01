@@ -82,3 +82,7 @@ A rider appears live only with a valid measurement less than 90 seconds old. The
 ## RM-14 · Quick messages
 
 Live Ride now broadcasts a ride alert ID and verifies the stored sender, ride, message type and freshness before rendering a preset alert. Both clients need this update. Alerts use the existing ride_alerts table and require a working backend. A broadcast is not a receipt. Never rely on SOS for emergency assistance.
+
+## RM-07 · Offline position replay
+
+While the rider opts into foreground GPS, each sampling cycle retries queued measurements for that ride and account in arrival order. Only confirmed database writes remove records. Retries use a stable ID and preserve sensor time. Old points go to history without moving the live marker. A failed live broadcast can be queued only while membership and permission are confirmed. If the backend is unreachable, sampling pauses. After stopping GPS, opt in again to resume replay. Migration 0008 must be active before release.

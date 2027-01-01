@@ -66,3 +66,13 @@ async def test_hidden_during_read():
                  AsyncMock(return_value=True), deliver, print)
     geo.get_current_position.assert_awaited_once()
     deliver.assert_not_awaited()
+
+
+async def test_reconnect_rechecks_access_before_replay(monkeypatch):
+    geo, deliver, replay = sensor(), AsyncMock(), AsyncMock()
+    access = AsyncMock(side_effect=[True, False, True])
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    await sample(geo, lambda: not deliver.called, access, deliver, print, replay)
+    replay.assert_awaited_once()
+    geo.get_current_position.assert_awaited_once()
+    assert access.await_count == 3

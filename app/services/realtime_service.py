@@ -101,7 +101,7 @@ class RealtimeService:
 
     async def broadcast(self, event: str, payload: dict) -> bool:
         """Best-effort broadcast; False when offline so callers queue instead."""
-        if self._channel is None:
+        if self._channel is None or getattr(self._channel, "is_joined", True) is False:
             return False
         try:
             await self._channel.send_broadcast(event, payload)

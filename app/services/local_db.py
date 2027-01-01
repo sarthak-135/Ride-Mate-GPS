@@ -80,6 +80,21 @@ class LocalDb:
         ).fetchall()
         return [QueuedPing(*r) for r in rows]
 
+    def rider_queue(self, ride_id: str, user_id: str) -> list[QueuedPing]:
+        rows = self._conn.execute(
+            "SELECT id, ride_id, user_id, lat, lng, speed, heading, accuracy, recorded_at "
+            "FROM ping_queue WHERE ride_id = ? AND user_id = ? ORDER BY id LIMIT 25",
+            (ride_id, user_id),
+        ).fetchall()
+        return [QueuedPing(*row) for row in rows]
+
+    def acknowledge(self, ping: QueuedPing) -> None:
+        self._conn.execute(
+            "DELETE FROM ping_queue WHERE id = ? AND ride_id = ? AND user_id = ?",
+            (ping.id, ping.ride_id, ping.user_id),
+        )
+        self._conn.commit()
+
     def pending_count(self, ride_id: str) -> int:
         row = self._conn.execute(
             "SELECT COUNT(*) FROM ping_queue WHERE ride_id = ?", (ride_id,)
